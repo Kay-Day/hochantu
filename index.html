@@ -25,6 +25,14 @@
   .face.back { transform: rotateY(180deg); background: #fffdf6; }
   /* --fs: hệ số cỡ chữ do người dùng chỉnh (A− / A+) */
   :root { --fs: 1; }
+  /* chặn trình duyệt kéo trang ngang / vuốt để quay lại trang trước */
+  html, body { overscroll-behavior-x: none; overflow-x: hidden; }
+  #study { touch-action: pan-y; }
+  .flash-wrap { position: relative; will-change: transform; }
+  .swipe-tag { position: absolute; top: 1rem; z-index: 5; padding: .3rem .8rem; border-radius: .5rem; font-weight: 700;
+               font-size: 1.1rem; border: 3px solid; opacity: 0; pointer-events: none; background: rgba(255,255,255,.9); }
+  .swipe-tag.ok { left: 1rem; color: #198754; transform: rotate(-12deg); }
+  .swipe-tag.no { right: 1rem; color: #dc3545; transform: rotate(12deg); }
   body:not(.can-edit) .admin-only { display: none !important; }
   .face { overflow: hidden; }
   .big-kanji { font-size: calc(min(42vw, 11rem) * var(--fs)); line-height: 1.1; }
@@ -98,7 +106,9 @@
   </div>
 
   <div class="flash-wrap" id="flashWrap">
-    <div class="flash" id="flash" onclick="flip()">
+    <div class="swipe-tag ok" id="tagOk">NHỚ ✓</div>
+    <div class="swipe-tag no" id="tagNo">CHƯA NHỚ ✗</div>
+    <div class="flash" id="flash" onclick="cardClick()">
       <div class="face front">
         <div class="big-kanji kanji" id="fKanji"></div>
         <div class="hint" id="fHint"></div>
@@ -226,6 +236,9 @@ async function init() {
     if (location.protocol.startsWith('http') && location.hostname !== 'localhost') toast('Không kết nối được server, đang dùng dữ liệu lưu trên máy');
   }
   applyRole(); renderHome();
+  restoreState();
+  // không khôi phục được (bài đã bị xóa) mà lịch sử vẫn đánh dấu màn học -> xóa dấu đó
+  if (!lesson && history.state?.study) history.replaceState(null, '');
 }
 // sắp xếp tự nhiên: "Trang 2" đứng trước "Trang 10"
 const lessonNames = () => [...new Set(cards.map(c => c.lesson))]
@@ -334,17 +347,53 @@ function deleteLesson(i) {
   if (confirm(`Xóa bài "${n}"?`)) { cards = cards.filter(c => c.lesson !== n); save(); renderHome(); }
 }
 function clearAll() { if (canEdit() && confirm(serverMode ? 'Xóa TOÀN BỘ bài trên server? Mọi người sẽ không còn thấy bài nào.' : 'Xóa toàn bộ dữ liệu?')) { cards = []; save(); renderHome(); } }
-function showHome() { $('study').classList.add('d-none'); $('home').classList.remove('d-none'); renderHome(); }
+// Nút "Bài học" / logo: nếu đang ở màn học do pushState mở thì lùi lịch sử (để nút Back của điện thoại cũng hoạt động đúng)
+function showHome() { if (history.state?.study) history.back(); else goHome(); }
+function goHome() {
+  lesson = null; saveState();
+  $('study').classList.add('d-none'); $('home').classList.remove('d-none'); renderHome();
+}
+window.addEventListener('popstate', e => {
+  if (!e.state?.study) goHome();
+  else if (!lesson) restoreState(); // bấm Forward
+});
 
 /* ---------- Study ---------- */
-function openLesson(i) {
-  lesson = lessonNames()[i];
+function enterStudy(name) {
+  lesson = name;
   $('studyTitle').textContent = lesson;
   $('home').classList.add('d-none'); $('study').classList.remove('d-none');
-  restart();
+  if (!history.state?.study) history.pushState({ study: 1 }, '');
 }
+function openLesson(i) { enterStudy(lessonNames()[i]); restart(); }
 function shuffle(a) { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
 function build(list) { deck = order() === 'rnd' ? shuffle(list) : [...list]; idx = 0; known = 0; wrong = []; show(); }
+
+/* ---------- Lưu vị trí học để tải lại trang vẫn ở đúng chỗ ---------- */
+const STATE_KEY = 'hantu_state_v1';
+const lessonCards = () => cards.filter(c => c.lesson === lesson);
+function saveState() {
+  if (!lesson) return localStorage.removeItem(STATE_KEY);
+  const list = lessonCards(), pos = c => list.indexOf(c);
+  localStorage.setItem(STATE_KEY, JSON.stringify({
+    lesson, n: list.length, mode: mode(), order: order(),
+    deck: deck.map(pos), idx, known, wrong: wrong.map(pos),
+  }));
+}
+function restoreState() {
+  let s; try { s = JSON.parse(localStorage.getItem(STATE_KEY)); } catch { return; }
+  if (!s || !lessonNames().includes(s.lesson)) return;
+  $(s.mode === 'review' ? 'mReview' : 'mLearn').checked = true;
+  $(s.order === 'rnd' ? 'oRnd' : 'oSeq').checked = true;
+  enterStudy(s.lesson);
+  const list = lessonCards();
+  const ok = a => Array.isArray(a) && a.every(i => list[i]);
+  // bài đã bị sửa (số chữ khác) thì học lại từ đầu
+  if (s.n !== list.length || !ok(s.deck) || !ok(s.wrong) || !s.deck.length) return restart();
+  deck = s.deck.map(i => list[i]); wrong = s.wrong.map(i => list[i]);
+  idx = Math.min(s.idx, s.mode === 'review' ? deck.length : deck.length - 1); known = s.known || 0;
+  show();
+}
 function restart() { if (lesson) build(cards.filter(c => c.lesson === lesson)); }
 function retryWrong() { build(wrong); }
 function setMode() { restart(); }
@@ -357,6 +406,7 @@ function show() {
   $('learnCtrl').classList.toggle('d-none', review || done);
   $('reviewCtrl').classList.toggle('d-none', !review || done);
   $('flash').classList.remove('flipped');
+  saveState();
 
   if (done) {
     $('rKnown').textContent = known; $('rTotal').textContent = deck.length;
@@ -409,16 +459,56 @@ document.addEventListener('keydown', e => {
   else if (e.key === '-') fontSize(-1);
   else if (e.key === '0') fontSize(0);
 });
-let sx = null, sy = null;
-$('flashWrap').addEventListener('touchstart', e => { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
-$('flashWrap').addEventListener('touchend', e => {
-  if (sx === null) return;
-  const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy;
-  sx = null;
-  if (Math.abs(dx) < 50 || Math.abs(dx) < Math.abs(dy)) return;
-  if (mode() === 'review') answer(dx > 0); // vuốt phải = nhớ, trái = chưa nhớ
-  else dx < 0 ? next() : prev();
+/* Vuốt trên toàn màn học: thẻ chạy theo ngón tay.
+   Học: trái = chữ sau, phải = chữ trước.  Ôn: phải = Nhớ, trái = Chưa nhớ. */
+const wrap = $('flashWrap');
+let t = null, lastSwipe = 0;
+function cardClick() { if (Date.now() - lastSwipe > 400) flip(); } // không lật thẻ ngay sau khi vuốt
+function setTags(dx) {
+  const review = mode() === 'review', a = Math.min(Math.abs(dx) / 80, 1);
+  $('tagOk').style.opacity = review && dx > 0 ? a : 0;
+  $('tagNo').style.opacity = review && dx < 0 ? a : 0;
+}
+function moveCard(dx, animate) {
+  wrap.style.transition = animate ? 'transform .22s ease-out' : 'none';
+  wrap.style.transform = dx ? `translateX(${dx}px) rotate(${dx / 25}deg)` : '';
+  setTags(dx);
+}
+$('study').addEventListener('touchstart', e => {
+  if (e.touches.length !== 1 || wrap.classList.contains('d-none')) { t = null; return; }
+  t = { x: e.touches[0].clientX, y: e.touches[0].clientY, dx: 0, dir: null };
+}, { passive: true });
+$('study').addEventListener('touchmove', e => {
+  if (!t) return;
+  const dx = e.touches[0].clientX - t.x, dy = e.touches[0].clientY - t.y;
+  if (!t.dir) {
+    if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+    t.dir = Math.abs(dx) > Math.abs(dy) ? 'h' : 'v';
+  }
+  if (t.dir !== 'h') return;  // vuốt dọc thì để trang cuộn bình thường
+  e.preventDefault();         // vuốt ngang: không cho trình duyệt kéo trang / back
+  const blocked = mode() === 'learn' && ((dx > 0 && idx === 0) || (dx < 0 && idx >= deck.length - 1));
+  t.dx = blocked ? dx / 4 : dx; // đầu/cuối bài: chỉ nhún nhẹ
+  moveCard(t.dx, false);
+}, { passive: false });
+$('study').addEventListener('touchend', () => {
+  if (!t || t.dir !== 'h') { t = null; return; }
+  const dx = t.dx; t = null; lastSwipe = Date.now();
+  const review = mode() === 'review';
+  const canGo = review || (dx < 0 ? idx < deck.length - 1 : idx > 0);
+  if (Math.abs(dx) < 70 || !canGo) return moveCard(0, true); // chưa đủ xa -> trả thẻ về chỗ
+  const out = dx > 0 ? 1 : -1;
+  moveCard(out * window.innerWidth, true);                   // thẻ bay ra
+  setTimeout(() => {
+    if (review) answer(out > 0); else out < 0 ? next() : prev();
+    moveCard(-out * window.innerWidth * 0.6, false);         // thẻ mới vào từ phía đối diện
+    requestAnimationFrame(() => requestAnimationFrame(() => moveCard(0, true)));
+  }, 180);
 });
+$('study').addEventListener('touchcancel', () => { t = null; moveCard(0, true); });
+
+// đổi chế độ / thứ tự cũng lưu lại
+document.querySelectorAll('input[name=mode], input[name=order]').forEach(el => el.addEventListener('change', saveState));
 
 init();
 </script>
