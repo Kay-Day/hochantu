@@ -49,7 +49,7 @@
     <div class="display-1 kanji text-danger">学</div>
     <p class="lead">Chưa có bài học nào.</p>
     <p class="text-muted">Bấm <b>Tải CSV</b> để thêm từ vựng.<br>
-      Định dạng: <code>bai,han_tu,am_han,nghia</code></p>
+      Định dạng 3 cột: <code>han_tu,am_han,nghia</code></p>
   </div>
   <div id="lessons" class="row g-3"></div>
   <div class="text-end mt-4" id="clearWrap">
@@ -131,16 +131,16 @@
   <div class="modal-dialog modal-dialog-centered">
     <form class="modal-content" onsubmit="confirmName(event)">
       <div class="modal-header">
-        <h5 class="modal-title"><i class="bi bi-folder-plus"></i> Đặt tên bài</h5>
+        <h5 class="modal-title"><i class="bi bi-folder2-open"></i> <span id="nmTitle">Đặt tên bài</span></h5>
       </div>
       <div class="modal-body">
-        <p class="small text-muted mb-2">File: <b id="nmFile"></b> · <span id="nmCount"></span> chữ</p>
+        <p class="small text-muted mb-2" id="nmInfo"></p>
         <label class="form-label" for="nmInput">Tên thư mục / số trang</label>
-        <input class="form-control form-control-lg" id="nmInput" required placeholder="VD: Trang 12 - Chữ cơ bản">
-        <div class="form-text">Trùng tên bài đã có thì bài cũ sẽ được thay bằng file này.</div>
+        <input class="form-control form-control-lg" id="nmInput" required maxlength="80" placeholder="VD: 01 - Chữ cơ bản">
+        <div class="form-text">Đánh số ở đầu tên (01, 02…) để các bài tự xếp theo thứ tự.</div>
       </div>
       <div class="modal-footer">
-        <button type="button" class="btn btn-outline-secondary" onclick="skipName()">Bỏ qua file này</button>
+        <button type="button" class="btn btn-outline-secondary" id="nmSkip" onclick="skipName()">Bỏ qua file này</button>
         <button type="submit" class="btn btn-danger">Lưu bài</button>
       </div>
     </form>
@@ -159,7 +159,9 @@ let lesson = null, deck = [], idx = 0, known = 0, wrong = [];
 
 const $ = id => document.getElementById(id);
 const save = () => localStorage.setItem(KEY, JSON.stringify(cards));
-const lessonNames = () => [...new Set(cards.map(c => c.lesson))];
+// sắp xếp tự nhiên: "Trang 2" đứng trước "Trang 10"
+const lessonNames = () => [...new Set(cards.map(c => c.lesson))]
+  .sort((a, b) => a.localeCompare(b, 'vi', { numeric: true, sensitivity: 'base' }));
 const mode = () => document.querySelector('input[name=mode]:checked').value;
 const order = () => document.querySelector('input[name=order]:checked').value;
 const esc = s => String(s).replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
@@ -175,33 +177,37 @@ function handleFiles(files) {
       skipEmptyLines: true,
       complete: res => {
         let rows = res.data.map(r => r.map(x => (x ?? '').trim()));
-        if (rows.length && /^(bai|bài|lesson|han|hán|kanji)/i.test(rows[0][0])) rows.shift(); // bỏ header
-        const items = [];
-        let suggested = '';
-        rows.forEach(r => {
-          // 4 cột: bai,han_tu,am_han,nghia  |  3 cột: han_tu,am_han,nghia
-          const c = r.length >= 4 ? { kanji: r[1], hanviet: r[2], meaning: r.slice(3).join(', ') }
-                                  : { kanji: r[0], hanviet: r[1] || '', meaning: r[2] || '' };
-          if (r.length >= 4 && !suggested) suggested = r[0];
-          if (c.kanji) items.push(c);
-        });
+        if (rows.length && /^(han|hán|kanji|chữ|chu)/i.test(rows[0][0])) rows.shift(); // bỏ header
+        // 3 cột: han_tu,am_han,nghia (nghĩa lỡ có dấu phẩy không ngoặc kép thì vẫn gộp lại)
+        const items = rows.map(r => ({ kanji: r[0], hanviet: r[1] || '', meaning: r.slice(2).join(', ') }))
+                          .filter(c => c.kanji);
         if (!items.length) return toast(`"${file.name}" không có dữ liệu hợp lệ`);
-        queue.push({ file: file.name, items, suggested: suggested || file.name.replace(/\.csv$/i, '') });
+        queue.push({ file: file.name, items, suggested: file.name.replace(/\.csv$/i, '') });
         nextInQueue();
       },
       error: e => toast('Lỗi đọc file: ' + e.message)
     });
   });
 }
-function nextInQueue() {
-  if (current || !queue.length) return;
-  current = queue.shift();
-  $('nmFile').textContent = current.file;
-  $('nmCount').textContent = current.items.length;
-  $('nmInput').value = current.suggested;
+function openNameModal(title, info, value, skipLabel) {
+  $('nmTitle').textContent = title;
+  $('nmInfo').textContent = info;
+  $('nmInput').value = value;
+  $('nmSkip').textContent = skipLabel;
   const m = bootstrap.Modal.getOrCreateInstance($('nameModal'));
   $('nameModal').addEventListener('shown.bs.modal', () => $('nmInput').select(), { once: true });
   m.show();
+}
+function nextInQueue() {
+  if (current || !queue.length) return;
+  current = queue.shift();
+  openNameModal('Đặt tên bài', `File: ${current.file} · ${current.items.length} chữ`, current.suggested, 'Bỏ qua file này');
+}
+function renameLesson(i) {
+  if (current) return;
+  const old = lessonNames()[i];
+  current = { rename: old };
+  openNameModal('Sửa tên bài', `Tên hiện tại: ${old}`, old, 'Hủy');
 }
 function closeName() {
   bootstrap.Modal.getInstance($('nameModal')).hide();
@@ -212,10 +218,19 @@ function confirmName(e) {
   e.preventDefault();
   const name = $('nmInput').value.trim();
   if (!name) return;
-  const added = current.items.map(c => ({ lesson: name, ...c }));
-  cards = cards.filter(c => c.lesson !== name).concat(added); // trùng tên -> thay thế
-  save(); renderHome();
-  toast(`Đã lưu ${added.length} chữ vào "${name}"`);
+  const exists = lessonNames().includes(name);
+  if (current.rename) {
+    if (name !== current.rename) {
+      if (exists && !confirm(`Đã có bài "${name}". Gộp 2 bài làm một?`)) return;
+      cards.forEach(c => { if (c.lesson === current.rename) c.lesson = name; });
+      save(); renderHome(); toast(`Đã đổi tên thành "${name}"`);
+    }
+  } else {
+    if (exists && !confirm(`Đã có bài "${name}". Thay bằng file này?`)) return;
+    const added = current.items.map(c => ({ lesson: name, ...c }));
+    cards = cards.filter(c => c.lesson !== name).concat(added);
+    save(); renderHome(); toast(`Đã lưu ${added.length} chữ vào "${name}"`);
+  }
   closeName();
 }
 function skipName() { closeName(); }
@@ -231,8 +246,11 @@ function renderHome() {
       <div class="card lesson-card h-100 shadow-sm border-0" onclick="openLesson(${i})">
         <div class="card-body">
           <div class="d-flex justify-content-between align-items-start">
-            <h5 class="card-title mb-1">${esc(n)}</h5>
-            <button class="btn btn-sm btn-link text-muted p-0" title="Xóa bài" onclick="event.stopPropagation();deleteLesson(${i})"><i class="bi bi-x-circle"></i></button>
+            <h5 class="card-title mb-1 text-break">${esc(n)}</h5>
+            <div class="d-flex gap-2 flex-shrink-0 ms-2">
+              <button class="btn btn-sm btn-link text-muted p-0" title="Sửa tên bài" onclick="event.stopPropagation();renameLesson(${i})"><i class="bi bi-pencil-square fs-5"></i></button>
+              <button class="btn btn-sm btn-link text-muted p-0" title="Xóa bài" onclick="event.stopPropagation();deleteLesson(${i})"><i class="bi bi-x-circle fs-5"></i></button>
+            </div>
           </div>
           <span class="badge text-bg-danger">${list.length} chữ</span>
           <div class="lesson-preview kanji mt-2 text-truncate">${esc(list.slice(0, 12).map(c => c.kanji).join(''))}</div>
