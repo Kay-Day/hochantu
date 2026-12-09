@@ -25,6 +25,7 @@
   .face.back { transform: rotateY(180deg); background: #fffdf6; }
   /* --fs: hệ số cỡ chữ do người dùng chỉnh (A− / A+) */
   :root { --fs: 1; }
+  body:not(.can-edit) .admin-only { display: none !important; }
   .face { overflow: hidden; }
   .big-kanji { font-size: calc(min(42vw, 11rem) * var(--fs)); line-height: 1.1; }
   .small-kanji { font-size: calc(min(16vw, 4rem) * var(--fs)); line-height: 1.1; color: #888; }
@@ -39,10 +40,14 @@
 <nav class="navbar bg-danger navbar-dark shadow-sm">
   <div class="container">
     <a class="navbar-brand fw-bold" href="#" onclick="showHome();return false;"><span class="kanji">漢字</span> Học Hán Tự</a>
-    <label class="btn btn-light btn-sm mb-0">
-      <i class="bi bi-upload"></i> Tải CSV
-      <input type="file" accept=".csv,text/csv" multiple hidden onchange="handleFiles(this.files); this.value='';">
-    </label>
+    <div class="d-flex gap-2 align-items-center">
+      <span class="text-white small d-none" id="syncState"></span>
+      <label class="btn btn-light btn-sm mb-0 admin-only">
+        <i class="bi bi-upload"></i> Tải CSV
+        <input type="file" accept=".csv,text/csv" multiple hidden onchange="handleFiles(this.files); this.value='';">
+      </label>
+      <button class="btn btn-outline-light btn-sm d-none" id="btnAdmin" onclick="toggleAdmin()" title="Admin"><i class="bi bi-lock"></i></button>
+    </div>
   </div>
 </nav>
 
@@ -51,11 +56,11 @@
   <div id="empty" class="text-center py-5 d-none">
     <div class="display-1 kanji text-danger">学</div>
     <p class="lead">Chưa có bài học nào.</p>
-    <p class="text-muted">Bấm <b>Tải CSV</b> để thêm từ vựng.<br>
+    <p class="text-muted admin-only">Bấm <b>Tải CSV</b> để thêm từ vựng.<br>
       Định dạng 3 cột: <code>han_tu,am_han,nghia</code></p>
   </div>
   <div id="lessons" class="row g-3"></div>
-  <div class="text-end mt-4" id="clearWrap">
+  <div class="text-end mt-4 admin-only" id="clearWrap">
     <button class="btn btn-outline-secondary btn-sm" onclick="clearAll()"><i class="bi bi-trash"></i> Xóa toàn bộ dữ liệu</button>
   </div>
 </main>
@@ -166,7 +171,61 @@ let cards = JSON.parse(localStorage.getItem(KEY) || '[]'); // {lesson,kanji,hanv
 let lesson = null, deck = [], idx = 0, known = 0, wrong = [];
 
 const $ = id => document.getElementById(id);
-const save = () => localStorage.setItem(KEY, JSON.stringify(cards));
+
+/* ---------- Lưu trữ: Vercel Blob qua /api/lessons, localStorage làm bản dự phòng ---------- */
+// serverMode = true khi chạy trên Vercel và API hoạt động; false khi mở file trực tiếp (chỉ lưu trên máy)
+let serverMode = false, adminKey = localStorage.getItem('hantu_admin') || '', isAdmin = false, saving = Promise.resolve();
+const canEdit = () => !serverMode || isAdmin;
+function applyRole() {
+  document.body.classList.toggle('can-edit', canEdit());
+  $('btnAdmin').classList.toggle('d-none', !serverMode);
+  $('btnAdmin').innerHTML = isAdmin ? '<i class="bi bi-unlock-fill"></i> Admin' : '<i class="bi bi-lock"></i>';
+}
+function syncState(text) { $('syncState').textContent = text; $('syncState').classList.toggle('d-none', !text); }
+function save() {
+  localStorage.setItem(KEY, JSON.stringify(cards));
+  if (!serverMode) return;
+  const snapshot = JSON.stringify({ cards });
+  syncState('Đang lưu…');
+  saving = saving.then(async () => {
+    const r = await fetch('/api/lessons', { method: 'PUT', headers: { 'Content-Type': 'application/json', 'x-admin-key': adminKey }, body: snapshot });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.status);
+    syncState('');
+  }).catch(e => { syncState('⚠ Chưa lưu'); toast('Lưu lên server thất bại: ' + e.message); });
+}
+async function verifyAdmin(key) {
+  const r = await fetch('/api/lessons?verify=1', { headers: { 'x-admin-key': key } });
+  return r.ok;
+}
+async function toggleAdmin() {
+  if (isAdmin) {
+    if (!confirm('Thoát chế độ admin trên máy này?')) return;
+    isAdmin = false; adminKey = ''; localStorage.removeItem('hantu_admin');
+  } else {
+    const key = prompt('Nhập mật khẩu admin:');
+    if (!key) return;
+    if (!(await verifyAdmin(key))) return toast('Sai mật khẩu admin');
+    isAdmin = true; adminKey = key; localStorage.setItem('hantu_admin', key);
+    toast('Đã vào chế độ admin');
+  }
+  applyRole(); renderHome();
+}
+async function init() {
+  try {
+    const r = await fetch('/api/lessons', { cache: 'no-store' });
+    if (!r.ok) throw new Error(r.status);
+    const data = await r.json();
+    if (!Array.isArray(data.cards)) throw new Error('bad data');
+    serverMode = true;
+    cards = data.cards;
+    localStorage.setItem(KEY, JSON.stringify(cards));
+    if (adminKey) isAdmin = await verifyAdmin(adminKey);
+  } catch (e) {
+    // không có API (mở file trực tiếp) -> dùng dữ liệu trên máy
+    if (location.protocol.startsWith('http') && location.hostname !== 'localhost') toast('Không kết nối được server, đang dùng dữ liệu lưu trên máy');
+  }
+  applyRole(); renderHome();
+}
 // sắp xếp tự nhiên: "Trang 2" đứng trước "Trang 10"
 const lessonNames = () => [...new Set(cards.map(c => c.lesson))]
   .sort((a, b) => a.localeCompare(b, 'vi', { numeric: true, sensitivity: 'base' }));
@@ -180,6 +239,7 @@ function toast(msg) { $('toastBody').textContent = msg; bootstrap.Toast.getOrCre
 // Mỗi file upload -> hỏi tên bài (thư mục / số trang), xử lý lần lượt từng file
 let queue = [], current = null;
 function handleFiles(files) {
+  if (!canEdit()) return;
   [...files].forEach(file => {
     Papa.parse(file, {
       skipEmptyLines: true,
@@ -212,6 +272,7 @@ function nextInQueue() {
   openNameModal('Đặt tên bài', `File: ${current.file} · ${current.items.length} chữ`, current.suggested, 'Bỏ qua file này');
 }
 function renameLesson(i) {
+  if (!canEdit()) return;
   if (current) return;
   const old = lessonNames()[i];
   current = { rename: old };
@@ -255,7 +316,7 @@ function renderHome() {
         <div class="card-body">
           <div class="d-flex justify-content-between align-items-start">
             <h5 class="card-title mb-1 text-break">${esc(n)}</h5>
-            <div class="d-flex gap-2 flex-shrink-0 ms-2">
+            <div class="d-flex gap-2 flex-shrink-0 ms-2 admin-only">
               <button class="btn btn-sm btn-link text-muted p-0" title="Sửa tên bài" onclick="event.stopPropagation();renameLesson(${i})"><i class="bi bi-pencil-square fs-5"></i></button>
               <button class="btn btn-sm btn-link text-muted p-0" title="Xóa bài" onclick="event.stopPropagation();deleteLesson(${i})"><i class="bi bi-x-circle fs-5"></i></button>
             </div>
@@ -267,10 +328,11 @@ function renderHome() {
   }).join('');
 }
 function deleteLesson(i) {
+  if (!canEdit()) return;
   const n = lessonNames()[i];
   if (confirm(`Xóa bài "${n}"?`)) { cards = cards.filter(c => c.lesson !== n); save(); renderHome(); }
 }
-function clearAll() { if (confirm('Xóa toàn bộ dữ liệu?')) { cards = []; save(); renderHome(); } }
+function clearAll() { if (canEdit() && confirm(serverMode ? 'Xóa TOÀN BỘ bài trên server? Mọi người sẽ không còn thấy bài nào.' : 'Xóa toàn bộ dữ liệu?')) { cards = []; save(); renderHome(); } }
 function showHome() { $('study').classList.add('d-none'); $('home').classList.remove('d-none'); renderHome(); }
 
 /* ---------- Study ---------- */
@@ -357,7 +419,7 @@ $('flashWrap').addEventListener('touchend', e => {
   else dx < 0 ? next() : prev();
 });
 
-renderHome();
+init();
 </script>
 </body>
 </html>
