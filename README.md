@@ -2,7 +2,7 @@
 
 Web flashcard học Hán tự (HTML tĩnh, Bootstrap 5 + PapaParse).
 
-- Tải file CSV lên, đặt tên bài (thư mục / số trang), sửa tên bài bằng nút bút chì.
+- Thư mục cha chứa nhiều bài (tạo / đổi tên / xóa), tải CSV vào thư mục đang mở, sửa tên hoặc chuyển bài bằng nút bút chì.
 - Chế độ **Học**: lật thẻ, bấm tới / lui.
 - Chế độ **Ôn / Dò**: thứ tự hoặc ngẫu nhiên, chấm Nhớ / Chưa nhớ.
 
