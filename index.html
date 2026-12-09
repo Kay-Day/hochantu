@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Học Hán Tự - Flashcard</title>
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+JP:wght@500&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
+<style>
+  body { background: #f4f1ea; min-height: 100vh; }
+  .kanji { font-family: "Noto Serif JP", serif; }
+  .lesson-card { cursor: pointer; transition: transform .15s; }
+  .lesson-card:hover { transform: translateY(-2px); }
+  .lesson-preview { font-size: 1.4rem; letter-spacing: .15em; color: #555; }
+
+  .flash-wrap { perspective: 1200px; max-width: 460px; margin: 0 auto; user-select: none; }
+  .flash { position: relative; width: 100%; aspect-ratio: 3 / 4; max-height: 62vh;
+           transition: transform .45s; transform-style: preserve-3d; cursor: pointer; }
+  .flash.flipped { transform: rotateY(180deg); }
+  .face { position: absolute; inset: 0; backface-visibility: hidden; border-radius: 1.25rem;
+          display: flex; flex-direction: column; align-items: center; justify-content: center;
+          background: #fff; box-shadow: 0 8px 30px rgba(0,0,0,.12); padding: 1rem; text-align: center; }
+  .face.back { transform: rotateY(180deg); background: #fffdf6; }
+  .big-kanji { font-size: min(42vw, 11rem); line-height: 1.1; }
+  .small-kanji { font-size: min(16vw, 4rem); line-height: 1.1; color: #888; }
+  .hanviet { font-size: clamp(1.8rem, 8vw, 2.8rem); font-weight: 700; color: #b02a37; letter-spacing: .05em; }
+  .meaning { font-size: clamp(1.2rem, 5vw, 1.6rem); color: #333; }
+  .hint { position: absolute; bottom: .75rem; font-size: .8rem; color: #aaa; }
+  .controls .btn { min-width: 3.2rem; }
+</style>
+</head>
+<body>
+
+<nav class="navbar bg-danger navbar-dark shadow-sm">
+  <div class="container">
+    <a class="navbar-brand fw-bold" href="#" onclick="showHome();return false;"><span class="kanji">漢字</span> Học Hán Tự</a>
+    <label class="btn btn-light btn-sm mb-0">
+      <i class="bi bi-upload"></i> Tải CSV
+      <input type="file" accept=".csv,text/csv" multiple hidden onchange="handleFiles(this.files); this.value='';">
+    </label>
+  </div>
+</nav>
+
+<!-- HOME -->
+<main id="home" class="container py-4">
+  <div id="empty" class="text-center py-5 d-none">
+    <div class="display-1 kanji text-danger">学</div>
+    <p class="lead">Chưa có bài học nào.</p>
+    <p class="text-muted">Bấm <b>Tải CSV</b> để thêm từ vựng.<br>
+      Định dạng: <code>bai,han_tu,am_han,nghia</code></p>
+  </div>
+  <div id="lessons" class="row g-3"></div>
+  <div class="text-end mt-4" id="clearWrap">
+    <button class="btn btn-outline-secondary btn-sm" onclick="clearAll()"><i class="bi bi-trash"></i> Xóa toàn bộ dữ liệu</button>
+  </div>
+</main>
+
+<!-- STUDY -->
+<main id="study" class="container py-3 d-none">
+  <div class="d-flex align-items-center justify-content-between mb-2 gap-2 flex-wrap">
+    <button class="btn btn-outline-dark btn-sm" onclick="showHome()"><i class="bi bi-arrow-left"></i> Bài học</button>
+    <h5 class="mb-0 text-truncate" id="studyTitle"></h5>
+    <span class="badge bg-secondary fs-6" id="counter"></span>
+  </div>
+
+  <div class="d-flex justify-content-center gap-2 mb-3 flex-wrap">
+    <div class="btn-group btn-group-sm" role="group">
+      <input type="radio" class="btn-check" name="mode" id="mLearn" value="learn" checked onchange="setMode()">
+      <label class="btn btn-outline-danger" for="mLearn"><i class="bi bi-book"></i> Học</label>
+      <input type="radio" class="btn-check" name="mode" id="mReview" value="review" onchange="setMode()">
+      <label class="btn btn-outline-danger" for="mReview"><i class="bi bi-patch-question"></i> Ôn / Dò</label>
+    </div>
+    <div class="btn-group btn-group-sm" role="group">
+      <input type="radio" class="btn-check" name="order" id="oSeq" value="seq" checked onchange="restart()">
+      <label class="btn btn-outline-secondary" for="oSeq"><i class="bi bi-sort-numeric-down"></i> Thứ tự</label>
+      <input type="radio" class="btn-check" name="order" id="oRnd" value="rnd" onchange="restart()">
+      <label class="btn btn-outline-secondary" for="oRnd"><i class="bi bi-shuffle"></i> Ngẫu nhiên</label>
+    </div>
+  </div>
+
+  <div class="progress mb-3 mx-auto" style="height:6px;max-width:460px">
+    <div class="progress-bar bg-danger" id="progress"></div>
+  </div>
+
+  <div class="flash-wrap" id="flashWrap">
+    <div class="flash" id="flash" onclick="flip()">
+      <div class="face front">
+        <div class="big-kanji kanji" id="fKanji"></div>
+        <div class="hint" id="fHint"></div>
+      </div>
+      <div class="face back">
+        <div class="small-kanji kanji" id="bKanji"></div>
+        <div class="hanviet mt-2" id="bHanviet"></div>
+        <div class="meaning mt-2" id="bMeaning"></div>
+        <div class="hint">Chạm để lật lại</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Learn controls -->
+  <div class="controls d-flex justify-content-center gap-2 mt-3" id="learnCtrl">
+    <button class="btn btn-outline-dark btn-lg" onclick="prev()"><i class="bi bi-chevron-left"></i></button>
+    <button class="btn btn-dark btn-lg" onclick="flip()"><i class="bi bi-arrow-repeat"></i> Lật</button>
+    <button class="btn btn-outline-dark btn-lg" onclick="next()"><i class="bi bi-chevron-right"></i></button>
+  </div>
+
+  <!-- Review controls -->
+  <div class="controls d-flex justify-content-center gap-2 mt-3 d-none" id="reviewCtrl">
+    <button class="btn btn-outline-danger btn-lg" onclick="answer(false)"><i class="bi bi-x-lg"></i> Chưa nhớ</button>
+    <button class="btn btn-success btn-lg" onclick="answer(true)"><i class="bi bi-check-lg"></i> Nhớ rồi</button>
+  </div>
+  <p class="text-center text-muted small mt-2 d-none d-md-block">Phím: ← → chuyển · Space lật · 1 chưa nhớ · 2 nhớ rồi</p>
+
+  <!-- Review result -->
+  <div class="text-center py-4 d-none" id="result">
+    <div class="display-4">🎉</div>
+    <h4 class="mt-2">Hoàn thành!</h4>
+    <p class="lead mb-1">Nhớ: <b class="text-success" id="rKnown"></b> / <span id="rTotal"></span></p>
+    <div class="kanji fs-2 text-danger my-2" id="rWrong"></div>
+    <div class="d-flex justify-content-center gap-2 flex-wrap">
+      <button class="btn btn-danger" id="btnRetryWrong" onclick="retryWrong()"><i class="bi bi-arrow-counterclockwise"></i> Ôn lại chữ chưa nhớ</button>
+      <button class="btn btn-outline-dark" onclick="restart()"><i class="bi bi-arrow-repeat"></i> Làm lại cả bài</button>
+    </div>
+  </div>
+</main>
+
+<!-- Modal nhập tên bài khi upload -->
+<div class="modal fade" id="nameModal" tabindex="-1" data-bs-backdrop="static">
+  <div class="modal-dialog modal-dialog-centered">
+    <form class="modal-content" onsubmit="confirmName(event)">
+      <div class="modal-header">
+        <h5 class="modal-title"><i class="bi bi-folder-plus"></i> Đặt tên bài</h5>
+      </div>
+      <div class="modal-body">
+        <p class="small text-muted mb-2">File: <b id="nmFile"></b> · <span id="nmCount"></span> chữ</p>
+        <label class="form-label" for="nmInput">Tên thư mục / số trang</label>
+        <input class="form-control form-control-lg" id="nmInput" required placeholder="VD: Trang 12 - Chữ cơ bản">
+        <div class="form-text">Trùng tên bài đã có thì bài cũ sẽ được thay bằng file này.</div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline-secondary" onclick="skipName()">Bỏ qua file này</button>
+        <button type="submit" class="btn btn-danger">Lưu bài</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="toast-container position-fixed bottom-0 end-0 p-3">
+  <div id="toast" class="toast text-bg-dark border-0"><div class="toast-body" id="toastBody"></div></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script>
+const KEY = 'hantu_cards_v1';
+let cards = JSON.parse(localStorage.getItem(KEY) || '[]'); // {lesson,kanji,hanviet,meaning}
+let lesson = null, deck = [], idx = 0, known = 0, wrong = [];
+
+const $ = id => document.getElementById(id);
+const save = () => localStorage.setItem(KEY, JSON.stringify(cards));
+const lessonNames = () => [...new Set(cards.map(c => c.lesson))];
+const mode = () => document.querySelector('input[name=mode]:checked').value;
+const order = () => document.querySelector('input[name=order]:checked').value;
+const esc = s => String(s).replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+
+function toast(msg) { $('toastBody').textContent = msg; bootstrap.Toast.getOrCreateInstance($('toast')).show(); }
+
+/* ---------- CSV ---------- */
+// Mỗi file upload -> hỏi tên bài (thư mục / số trang), xử lý lần lượt từng file
+let queue = [], current = null;
+function handleFiles(files) {
+  [...files].forEach(file => {
+    Papa.parse(file, {
+      skipEmptyLines: true,
+      complete: res => {
+        let rows = res.data.map(r => r.map(x => (x ?? '').trim()));
+        if (rows.length && /^(bai|bài|lesson|han|hán|kanji)/i.test(rows[0][0])) rows.shift(); // bỏ header
+        const items = [];
+        let suggested = '';
+        rows.forEach(r => {
+          // 4 cột: bai,han_tu,am_han,nghia  |  3 cột: han_tu,am_han,nghia
+          const c = r.length >= 4 ? { kanji: r[1], hanviet: r[2], meaning: r.slice(3).join(', ') }
+                                  : { kanji: r[0], hanviet: r[1] || '', meaning: r[2] || '' };
+          if (r.length >= 4 && !suggested) suggested = r[0];
+          if (c.kanji) items.push(c);
+        });
+        if (!items.length) return toast(`"${file.name}" không có dữ liệu hợp lệ`);
+        queue.push({ file: file.name, items, suggested: suggested || file.name.replace(/\.csv$/i, '') });
+        nextInQueue();
+      },
+      error: e => toast('Lỗi đọc file: ' + e.message)
+    });
+  });
+}
+function nextInQueue() {
+  if (current || !queue.length) return;
+  current = queue.shift();
+  $('nmFile').textContent = current.file;
+  $('nmCount').textContent = current.items.length;
+  $('nmInput').value = current.suggested;
+  const m = bootstrap.Modal.getOrCreateInstance($('nameModal'));
+  $('nameModal').addEventListener('shown.bs.modal', () => $('nmInput').select(), { once: true });
+  m.show();
+}
+function closeName() {
+  bootstrap.Modal.getInstance($('nameModal')).hide();
+  current = null;
+  setTimeout(nextInQueue, 350);
+}
+function confirmName(e) {
+  e.preventDefault();
+  const name = $('nmInput').value.trim();
+  if (!name) return;
+  const added = current.items.map(c => ({ lesson: name, ...c }));
+  cards = cards.filter(c => c.lesson !== name).concat(added); // trùng tên -> thay thế
+  save(); renderHome();
+  toast(`Đã lưu ${added.length} chữ vào "${name}"`);
+  closeName();
+}
+function skipName() { closeName(); }
+
+/* ---------- Home ---------- */
+function renderHome() {
+  const names = lessonNames();
+  $('empty').classList.toggle('d-none', names.length > 0);
+  $('clearWrap').classList.toggle('d-none', names.length === 0);
+  $('lessons').innerHTML = names.map((n, i) => {
+    const list = cards.filter(c => c.lesson === n);
+    return `<div class="col-12 col-sm-6 col-lg-4">
+      <div class="card lesson-card h-100 shadow-sm border-0" onclick="openLesson(${i})">
+        <div class="card-body">
+          <div class="d-flex justify-content-between align-items-start">
+            <h5 class="card-title mb-1">${esc(n)}</h5>
+            <button class="btn btn-sm btn-link text-muted p-0" title="Xóa bài" onclick="event.stopPropagation();deleteLesson(${i})"><i class="bi bi-x-circle"></i></button>
+          </div>
+          <span class="badge text-bg-danger">${list.length} chữ</span>
+          <div class="lesson-preview kanji mt-2 text-truncate">${esc(list.slice(0, 12).map(c => c.kanji).join(''))}</div>
+        </div>
+      </div></div>`;
+  }).join('');
+}
+function deleteLesson(i) {
+  const n = lessonNames()[i];
+  if (confirm(`Xóa bài "${n}"?`)) { cards = cards.filter(c => c.lesson !== n); save(); renderHome(); }
+}
+function clearAll() { if (confirm('Xóa toàn bộ dữ liệu?')) { cards = []; save(); renderHome(); } }
+function showHome() { $('study').classList.add('d-none'); $('home').classList.remove('d-none'); renderHome(); }
+
+/* ---------- Study ---------- */
+function openLesson(i) {
+  lesson = lessonNames()[i];
+  $('studyTitle').textContent = lesson;
+  $('home').classList.add('d-none'); $('study').classList.remove('d-none');
+  restart();
+}
+function shuffle(a) { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+function build(list) { deck = order() === 'rnd' ? shuffle(list) : [...list]; idx = 0; known = 0; wrong = []; show(); }
+function restart() { if (lesson) build(cards.filter(c => c.lesson === lesson)); }
+function retryWrong() { build(wrong); }
+function setMode() { restart(); }
+
+function show() {
+  const review = mode() === 'review';
+  const done = review && idx >= deck.length;
+  $('result').classList.toggle('d-none', !done);
+  $('flashWrap').classList.toggle('d-none', done);
+  $('learnCtrl').classList.toggle('d-none', review || done);
+  $('reviewCtrl').classList.toggle('d-none', !review || done);
+  $('flash').classList.remove('flipped');
+
+  if (done) {
+    $('rKnown').textContent = known; $('rTotal').textContent = deck.length;
+    $('rWrong').textContent = wrong.map(c => c.kanji).join(' ');
+    $('btnRetryWrong').classList.toggle('d-none', wrong.length === 0);
+    $('counter').textContent = `${deck.length}/${deck.length}`;
+    $('progress').style.width = '100%';
+    return;
+  }
+  const c = deck[idx];
+  $('fKanji').textContent = c.kanji;
+  $('fHint').textContent = review ? 'Nhớ âm Hán & nghĩa? Chạm để xem' : 'Chạm để lật';
+  // đợi lật xong mới đổi mặt sau để không lộ đáp án
+  setTimeout(() => { $('bKanji').textContent = c.kanji; $('bHanviet').textContent = c.hanviet; $('bMeaning').textContent = c.meaning; }, 200);
+  $('counter').textContent = `${idx + 1}/${deck.length}`;
+  $('progress').style.width = ((idx + 1) / deck.length * 100) + '%';
+}
+function flip() { $('flash').classList.toggle('flipped'); }
+function next() { if (idx < deck.length - 1) { idx++; show(); } }
+function prev() { if (idx > 0) { idx--; show(); } }
+function answer(ok) {
+  if (idx >= deck.length) return;
+  if (ok) known++; else wrong.push(deck[idx]);
+  idx++; show();
+}
+
+/* ---------- Keyboard & swipe ---------- */
+document.addEventListener('keydown', e => {
+  if ($('study').classList.contains('d-none')) return;
+  const review = mode() === 'review';
+  if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); flip(); }
+  else if (!review && e.key === 'ArrowRight') next();
+  else if (!review && e.key === 'ArrowLeft') prev();
+  else if (review && e.key === '1') answer(false);
+  else if (review && e.key === '2') answer(true);
+});
+let sx = null, sy = null;
+$('flashWrap').addEventListener('touchstart', e => { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
+$('flashWrap').addEventListener('touchend', e => {
+  if (sx === null) return;
+  const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy;
+  sx = null;
+  if (Math.abs(dx) < 50 || Math.abs(dx) < Math.abs(dy)) return;
+  if (mode() === 'review') answer(dx > 0); // vuốt phải = nhớ, trái = chưa nhớ
+  else dx < 0 ? next() : prev();
+});
+
+renderHome();
+</script>
+</body>
+</html>
