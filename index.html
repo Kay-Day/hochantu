@@ -212,7 +212,8 @@ async function toggleAdmin() {
 }
 async function init() {
   try {
-    const r = await fetch('/api/lessons', { cache: 'no-store' });
+    // admin luôn đọc bản mới nhất; người học đọc bản cache (trễ tối đa ~1 phút)
+    const r = await fetch('/api/lessons' + (adminKey ? '?fresh=1' : ''), { cache: 'no-store' });
     if (!r.ok) throw new Error(r.status);
     const data = await r.json();
     if (!Array.isArray(data.cards)) throw new Error('bad data');
