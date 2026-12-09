@@ -170,6 +170,35 @@
   </div>
 </div>
 
+<!-- Modal xóa toàn bộ: xác nhận 2 bước -->
+<div class="modal fade" id="clearModal" tabindex="-1" data-bs-backdrop="static">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content border-danger">
+      <div class="modal-header bg-danger text-white">
+        <h5 class="modal-title"><i class="bi bi-exclamation-triangle-fill"></i> Xóa toàn bộ dữ liệu</h5>
+        <span class="badge bg-light text-danger ms-auto" id="clrStepBadge">Bước 1/2</span>
+      </div>
+      <div class="modal-body">
+        <!-- Bước 1 -->
+        <div id="clrStep1">
+          <p class="mb-2">Bạn sắp xóa <b class="text-danger" id="clrSummary"></b>.</p>
+          <p class="mb-0 small text-muted" id="clrWarn"></p>
+        </div>
+        <!-- Bước 2 -->
+        <div id="clrStep2" class="d-none">
+          <p class="mb-2">Thao tác này <b>không thể hoàn tác</b>. Gõ <code class="fs-6">XÓA</code> để xác nhận lần cuối:</p>
+          <input class="form-control form-control-lg text-center" id="clrInput" autocomplete="off" placeholder="XÓA">
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Hủy</button>
+        <button type="button" class="btn btn-danger" id="clrNext" onclick="clearStep2()">Tiếp tục</button>
+        <button type="button" class="btn btn-danger d-none" id="clrDo" onclick="doClearAll()" disabled><i class="bi bi-trash"></i> Xóa vĩnh viễn</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <div class="toast-container position-fixed bottom-0 end-0 p-3">
   <div id="toast" class="toast text-bg-dark border-0"><div class="toast-body" id="toastBody"></div></div>
 </div>
@@ -346,7 +375,33 @@ function deleteLesson(i) {
   const n = lessonNames()[i];
   if (confirm(`Xóa bài "${n}"?`)) { cards = cards.filter(c => c.lesson !== n); save(); renderHome(); }
 }
-function clearAll() { if (canEdit() && confirm(serverMode ? 'Xóa TOÀN BỘ bài trên server? Mọi người sẽ không còn thấy bài nào.' : 'Xóa toàn bộ dữ liệu?')) { cards = []; save(); renderHome(); } }
+// Xóa toàn bộ: bước 1 xác nhận, bước 2 phải gõ "XÓA"
+function clearAll() {
+  if (!canEdit() || !cards.length) return;
+  $('clrSummary').textContent = `${lessonNames().length} bài (${cards.length} chữ)`;
+  $('clrWarn').textContent = serverMode ? 'Dữ liệu trên server sẽ bị xóa, mọi người dùng web sẽ không còn thấy bài nào.'
+                                        : 'Dữ liệu lưu trên trình duyệt này sẽ bị xóa.';
+  $('clrStepBadge').textContent = 'Bước 1/2';
+  $('clrStep1').classList.remove('d-none'); $('clrStep2').classList.add('d-none');
+  $('clrNext').classList.remove('d-none'); $('clrDo').classList.add('d-none');
+  $('clrInput').value = ''; $('clrDo').disabled = true;
+  bootstrap.Modal.getOrCreateInstance($('clearModal')).show();
+}
+function clearStep2() {
+  $('clrStepBadge').textContent = 'Bước 2/2';
+  $('clrStep1').classList.add('d-none'); $('clrStep2').classList.remove('d-none');
+  $('clrNext').classList.add('d-none'); $('clrDo').classList.remove('d-none');
+  $('clrInput').focus();
+}
+const clearWordOk = () => ['XÓA', 'XOA'].includes($('clrInput').value.trim().toUpperCase());
+$('clrInput').addEventListener('input', () => { $('clrDo').disabled = !clearWordOk(); });
+$('clrInput').addEventListener('keydown', e => { if (e.key === 'Enter' && clearWordOk()) doClearAll(); });
+function doClearAll() {
+  if (!canEdit() || !clearWordOk()) return;
+  bootstrap.Modal.getInstance($('clearModal')).hide();
+  cards = []; save(); renderHome();
+  toast('Đã xóa toàn bộ dữ liệu');
+}
 // Nút "Bài học" / logo: nếu đang ở màn học do pushState mở thì lùi lịch sử (để nút Back của điện thoại cũng hoạt động đúng)
 function showHome() { if (history.state?.study) history.back(); else goHome(); }
 function goHome() {
