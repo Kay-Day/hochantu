@@ -175,7 +175,7 @@
   <div class="modal-dialog modal-dialog-centered">
     <div class="modal-content border-danger">
       <div class="modal-header bg-danger text-white">
-        <h5 class="modal-title"><i class="bi bi-exclamation-triangle-fill"></i> Xóa toàn bộ dữ liệu</h5>
+        <h5 class="modal-title"><i class="bi bi-exclamation-triangle-fill"></i> <span id="clrTitle">Xóa toàn bộ dữ liệu</span></h5>
         <span class="badge bg-light text-danger ms-auto" id="clrStepBadge">Bước 1/2</span>
       </div>
       <div class="modal-body">
@@ -370,17 +370,18 @@ function renderHome() {
       </div></div>`;
   }).join('');
 }
-function deleteLesson(i) {
-  if (!canEdit()) return;
-  const n = lessonNames()[i];
-  if (confirm(`Xóa bài "${n}"?`)) { cards = cards.filter(c => c.lesson !== n); save(); renderHome(); }
-}
-// Xóa toàn bộ: bước 1 xác nhận, bước 2 phải gõ "XÓA"
-function clearAll() {
-  if (!canEdit() || !cards.length) return;
-  $('clrSummary').textContent = `${lessonNames().length} bài (${cards.length} chữ)`;
-  $('clrWarn').textContent = serverMode ? 'Dữ liệu trên server sẽ bị xóa, mọi người dùng web sẽ không còn thấy bài nào.'
-                                        : 'Dữ liệu lưu trên trình duyệt này sẽ bị xóa.';
+// Xóa (từng bài hoặc toàn bộ): bước 1 xác nhận, bước 2 phải gõ "XÓA"
+let clearTarget = null; // null = xóa toàn bộ, chuỗi = tên bài cần xóa
+function deleteLesson(i) { if (canEdit()) openClear(lessonNames()[i]); }
+function clearAll() { if (canEdit() && cards.length) openClear(null); }
+function openClear(target) {
+  clearTarget = target;
+  const all = target === null, n = all ? cards.length : cards.filter(c => c.lesson === target).length;
+  $('clrTitle').textContent = all ? 'Xóa toàn bộ dữ liệu' : 'Xóa bài học';
+  $('clrSummary').textContent = all ? `${lessonNames().length} bài (${n} chữ)` : `bài "${target}" (${n} chữ)`;
+  $('clrWarn').textContent = !serverMode ? 'Dữ liệu lưu trên trình duyệt này sẽ bị xóa.'
+    : all ? 'Dữ liệu trên server sẽ bị xóa, mọi người dùng web sẽ không còn thấy bài nào.'
+          : 'Bài này sẽ bị xóa trên server, mọi người dùng web sẽ không còn thấy bài này.';
   $('clrStepBadge').textContent = 'Bước 1/2';
   $('clrStep1').classList.remove('d-none'); $('clrStep2').classList.add('d-none');
   $('clrNext').classList.remove('d-none'); $('clrDo').classList.add('d-none');
@@ -399,8 +400,9 @@ $('clrInput').addEventListener('keydown', e => { if (e.key === 'Enter' && clearW
 function doClearAll() {
   if (!canEdit() || !clearWordOk()) return;
   bootstrap.Modal.getInstance($('clearModal')).hide();
-  cards = []; save(); renderHome();
-  toast('Đã xóa toàn bộ dữ liệu');
+  if (clearTarget === null) { cards = []; toast('Đã xóa toàn bộ dữ liệu'); }
+  else { cards = cards.filter(c => c.lesson !== clearTarget); toast(`Đã xóa bài "${clearTarget}"`); }
+  save(); renderHome();
 }
 // Nút "Bài học" / logo: nếu đang ở màn học do pushState mở thì lùi lịch sử (để nút Back của điện thoại cũng hoạt động đúng)
 function showHome() { if (history.state?.study) history.back(); else goHome(); }
